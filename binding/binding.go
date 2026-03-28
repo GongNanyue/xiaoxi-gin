@@ -36,6 +36,7 @@ type Binding interface {
 
 // BindingBody adds BindBody method to Binding. BindBody is similar with Bind,
 // but it reads the body from supplied bytes instead of req.Body.
+// BindingBody 在 Binding 基础上增加了从 body 的 bytes 绑定的能力
 type BindingBody interface {
 	Binding
 	BindBody([]byte, any) error
@@ -114,7 +115,7 @@ func Default(method, contentType string) Binding {
 		return FormMultipart
 	case MIMEBSON:
 		return BSON
-	default: // case MIMEPOSTForm:
+	default: // case MIMEPOSTForm:  // application/x-www-form-urlencoded
 		return Form
 	}
 }

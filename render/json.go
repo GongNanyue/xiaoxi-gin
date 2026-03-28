@@ -21,6 +21,7 @@ type JSON struct {
 }
 
 // IndentedJSON contains the given interface object.
+// 格式化输出
 type IndentedJSON struct {
 	Data any
 }
@@ -54,6 +55,9 @@ var (
 )
 
 // Render (JSON) writes data with custom ContentType.
+// 由框架内部显式指定（写入）ContentType"，而不是依赖 HTTP 默认行为。
+// http.ResponseWriter 的 Content-Type 自动嗅探 会导致
+// JSON 数据对 DetectContentType 来说看起来就是普通文本，所以自动嗅探会把 JSON 错误识别为 text/plain，而不是 application/json
 func (r JSON) Render(w http.ResponseWriter) error {
 	return WriteJSON(w, r.Data)
 }
@@ -65,12 +69,12 @@ func (r JSON) WriteContentType(w http.ResponseWriter) {
 
 // WriteJSON marshals the given interface object and writes it with custom ContentType.
 func WriteJSON(w http.ResponseWriter, obj any) error {
-	writeContentType(w, jsonContentType)
-	jsonBytes, err := json.API.Marshal(obj)
+	writeContentType(w, jsonContentType)    //  先写ContentType
+	jsonBytes, err := json.API.Marshal(obj) // 序列化
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(jsonBytes)
+	_, err = w.Write(jsonBytes) // 些内容
 	return err
 }
 

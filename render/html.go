@@ -53,7 +53,7 @@ var htmlContentType = []string{"text/html; charset=utf-8"}
 // Instance (HTMLProduction) returns an HTML instance which it realizes Render interface.
 func (r HTMLProduction) Instance(name string, data any) Render {
 	return HTML{
-		Template: r.Template,
+		Template: r.Template, // 生产模式，复用已解析模板
 		Name:     name,
 		Data:     data,
 	}
@@ -62,7 +62,7 @@ func (r HTMLProduction) Instance(name string, data any) Render {
 // Instance (HTMLDebug) returns an HTML instance which it realizes Render interface.
 func (r HTMLDebug) Instance(name string, data any) Render {
 	return HTML{
-		Template: r.loadTemplate(),
+		Template: r.loadTemplate(), // 调试模式，每次请求重新加载模板
 		Name:     name,
 		Data:     data,
 	}
@@ -92,7 +92,7 @@ func (r HTML) Render(w http.ResponseWriter) error {
 	if r.Name == "" {
 		return r.Template.Execute(w, r.Data)
 	}
-	return r.Template.ExecuteTemplate(w, r.Name, r.Data)
+	return r.Template.ExecuteTemplate(w, r.Name, r.Data) // 使用http.Template
 }
 
 // WriteContentType (HTML) writes HTML ContentType.

@@ -30,18 +30,20 @@ const (
 
 // Error represents a error's specification.
 type Error struct {
-	Err  error
-	Type ErrorType
-	Meta any
+	Err  error     // 被包装的原始 error
+	Type ErrorType // 错误类型（位掩码）
+	Meta any       // 附加元数据，类型自由
 }
 
 type errorMsgs []*Error
 
+// 实现了标准 `error` 接口
 var _ error = (*Error)(nil)
 
 // SetType sets the error's type.
+// 返回的是*Error 所以可是链式调用 例如c.Error(err).SetType(gin.ErrorTypePublic).SetMeta(gin.H{"code": 400})
 func (msg *Error) SetType(flags ErrorType) *Error {
-	msg.Type = flags
+	msg.Type = flags // 注意：是覆盖赋值，不是按位追加
 	return msg
 }
 
@@ -84,6 +86,7 @@ func (msg Error) Error() string {
 }
 
 // IsType judges one error.
+// `IsType` 方法使用按位与 `&` 来判断：
 func (msg *Error) IsType(flags ErrorType) bool {
 	return (msg.Type & flags) > 0
 }
@@ -95,11 +98,12 @@ func (msg Error) Unwrap() error {
 
 // ByType returns a readonly copy filtered the byte.
 // ie ByType(gin.ErrorTypePublic) returns a slice of errors with type=ErrorTypePublic.
+// 按位组合与过滤 例如errs.ByType(ErrorTypePublic | ErrorTypePrivate)
 func (a errorMsgs) ByType(typ ErrorType) errorMsgs {
 	if len(a) == 0 {
 		return nil
 	}
-	if typ == ErrorTypeAny {
+	if typ == ErrorTypeAny { // ErrorTypeAny 直接返回全部，不过滤（性能优化）
 		return a
 	}
 	var result errorMsgs

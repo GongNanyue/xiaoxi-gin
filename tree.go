@@ -101,7 +101,7 @@ type node struct {
 	indices   string
 	wildChild bool
 	nType     nodeType
-	priority  uint32
+	priority  uint32  // 当前节点作为根的子树注册了多少个路由
 	children  []*node // child nodes, at most 1 :param style node at the end of the array
 	handlers  HandlersChain
 	fullPath  string
@@ -113,6 +113,7 @@ func (n *node) incrementChildPrio(pos int) int {
 	cs[pos].priority++
 	prio := cs[pos].priority
 
+	// 冒泡排序尝试向前移动
 	// Adjust position (move to front)
 	newPos := pos
 	for ; newPos > 0 && cs[newPos-1].priority < prio; newPos-- {
@@ -123,8 +124,9 @@ func (n *node) incrementChildPrio(pos int) int {
 	// Build new index char string
 	if newPos != pos {
 		n.indices = n.indices[:newPos] + // Unchanged prefix, might be empty
-			n.indices[pos:pos+1] + // The index char we move
-			n.indices[newPos:pos] + n.indices[pos+1:] // Rest without char at 'pos'
+			n.indices[pos:pos+1] + // The index char we move  旧位置的char 移动到新位置
+			n.indices[newPos:pos] + // Shifted chars 旧位置到新位置之间的char 向后移动
+			n.indices[pos+1:] // Rest without char at 'pos'
 	}
 
 	return newPos
@@ -153,6 +155,8 @@ walk:
 		i := longestCommonPrefix(path, n.path)
 
 		// Split edge
+		// 当前节点的path要被拆分
+		// 例如当前节点是/abc 要添加/a/:id
 		if i < len(n.path) {
 			child := node{
 				path:      n.path[i:],
@@ -175,11 +179,15 @@ walk:
 		}
 
 		// Make new node a child of this node
+		// 当前节点是/users 要添加/users/list /users/:id
 		if i < len(path) {
 			path = path[i:]
 			c := path[0]
 
 			// '/' after param
+			// 当前是param节点，只有唯一一个子节点并以"/"开头，继续往下走
+			// 如果c!='/',说明添加了两个param同样前缀的节点 会走到下面的冲突路由
+			// 如果len(n.children)!=1当前的param节点没有子节点，不能直接跳转到子节点
 			if n.nType == param && c == '/' && len(n.children) == 1 {
 				parentFullPathIndex += len(n.path)
 				n = n.children[0]
@@ -188,6 +196,7 @@ walk:
 			}
 
 			// Check if a child with the next path byte exists
+			// 找到n有没有以c开头的子节点，如果有，继续往下走
 			for i, max_ := 0, len(n.indices); i < max_; i++ {
 				if c == n.indices[i] {
 					parentFullPathIndex += len(n.path)
@@ -209,14 +218,19 @@ walk:
 				n = child
 			} else if n.wildChild {
 				// inserting a wildcard node, need to check if it conflicts with the existing wildcard
-				n = n.children[len(n.children)-1]
+				n = n.children[len(n.children)-1] // 通用分配节点放在最后面
 				n.priority++
 
 				// Check if the wildcard matches
 				if len(path) >= len(n.path) && n.path == path[:len(n.path)] &&
+					// path 的长度至少不小于 n.path 并且 n.path 和 path 相同长度的前缀相同
 					// Adding a child to a catchAll is not possible
+					// 当前节点不是*匹配，这个节点后面不能添加子节点
 					n.nType != catchAll &&
 					// Check for longer wildcard, e.g. :name and :names
+					// 当前节点的长度和path长度相同  或者 path在当前节点的基础上多一个/
+					// 例如当前节点是 :name path是 :name
+					// 或者 当前节点是 :name path是 :name/detail
 					(len(n.path) >= len(path) || path[len(n.path)] == '/') {
 					continue walk
 				}
@@ -232,6 +246,11 @@ walk:
 					"' conflicts with existing wildcard '" + n.path +
 					"' in existing prefix '" + prefix +
 					"'")
+				// 有/user/:id 添加/user/:name/profile
+				// ':name'
+				// in new path '/user/:name/profile'
+				// conflicts with existing wildcard ':id'
+				// in existing prefix '/user/:id'
 			}
 
 			n.insertChild(path, fullPath, handlers)
@@ -294,12 +313,14 @@ func (n *node) insertChild(path string, fullPath string, handlers HandlersChain)
 		}
 
 		// The wildcard name must only contain one ':' or '*' character
+		// 必须只有一个通配符
 		if !valid {
 			panic("only one wildcard per path segment is allowed, has: '" +
 				wildcard + "' in path '" + fullPath + "'")
 		}
 
 		// check if the wildcard has a name
+		// 通配符必须有名字 不能只是/user/:
 		if len(wildcard) < 2 {
 			panic("wildcards must be named with a non-empty name in path '" + fullPath + "'")
 		}
@@ -323,6 +344,8 @@ func (n *node) insertChild(path string, fullPath string, handlers HandlersChain)
 
 			// if the path doesn't end with the wildcard, then there
 			// will be another subpath starting with '/'
+			// 如果path没有以通配符结尾，那么就会有另一个以'/'开头的子路径
+			// 先挂一个空壳子节点，continue 回到循环开头，下一轮再处理以'/'的子路径
 			if len(wildcard) < len(path) {
 				path = path[len(wildcard):]
 
@@ -341,10 +364,13 @@ func (n *node) insertChild(path string, fullPath string, handlers HandlersChain)
 		}
 
 		// catchAll
+		// catchAll 必须是最后一个
+		// /files/*filepath 合法
+		// /files/*filepath/more 不合法
 		if i+len(wildcard) != len(path) {
 			panic("catch-all routes are only allowed at the end of the path in path '" + fullPath + "'")
 		}
-
+		// 当前节点的 n.path 就可能是/assets/，说明这个节点后面挂着一些具体子路径，和catchAll冲突
 		if len(n.path) > 0 && n.path[len(n.path)-1] == '/' {
 			pathSeg := ""
 			if len(n.children) != 0 {
@@ -358,6 +384,9 @@ func (n *node) insertChild(path string, fullPath string, handlers HandlersChain)
 		}
 
 		// currently fixed width 1 for '/'
+		// 前面是不是有 /
+		// /files/*filepath 合法
+		// /files*filepath 不合法
 		i--
 		if i < 0 || path[i] != '/' {
 			panic("no / before catch-all in path '" + fullPath + "'")
@@ -366,6 +395,7 @@ func (n *node) insertChild(path string, fullPath string, handlers HandlersChain)
 		n.path = path[:i]
 
 		// First node: catchAll node with empty path
+		// 放入一个catchAll入口节点，本身没有内容
 		child := &node{
 			wildChild: true,
 			nType:     catchAll,
@@ -421,22 +451,27 @@ func (n *node) getValue(path string, params *Params, skippedNodes *[]skippedNode
 walk: // Outer loop for walking the tree
 	for {
 		prefix := n.path
+		// path 比 prefix 长：说明当前节点只匹配了前半段，还要继续往下走
 		if len(path) > len(prefix) {
+			//先确认 path 以当前节点 prefix 开头
 			if path[:len(prefix)] == prefix {
+				//把已经匹配掉的前缀切掉
 				path = path[len(prefix):]
 
 				// Try all the non-wildcard children first by matching the indices
 				idxc := path[0]
 				for i, c := range []byte(n.indices) {
+					// 在 n.indices 里找有没有对应的静态 child
 					if c == idxc {
 						//  strings.HasPrefix(n.children[len(n.children)-1].path, ":") == n.wildChild
+						// 如果有任意匹配的孩子，先放着 先匹配静态节点
 						if n.wildChild {
 							index := len(*skippedNodes)
 							*skippedNodes = (*skippedNodes)[:index+1]
 							(*skippedNodes)[index] = skippedNode{
-								path: prefix + path,
+								path: prefix + path, // 函数传入的path
 								node: &node{
-									path:      n.path,
+									path:      n.path, // 没有indices 删除静态匹配
 									wildChild: n.wildChild,
 									nType:     n.nType,
 									priority:  n.priority,
@@ -475,9 +510,14 @@ walk: // Outer loop for walking the tree
 					// Nothing found.
 					// We can recommend to redirect to the same URL without a
 					// trailing slash if a leaf exists for that path.
+					/*
+						注册了 /foo，请求 /foo/。走到节点 foo 后，剩余 path 是 "/"，在 n.indices 里找不到 / 开头的子节点
+						，也没有通配符子节点。此时发现剩余 path 恰好是 / 且当前节点有 handler → 建议去掉尾斜杠重定向。
+					*/
+
 					value.tsr = path == "/" && n.handlers != nil
 					return value
-				}
+				} // else => n.wildChild 匹配动态
 
 				// Handle wildcard child, which is always at the end of the array
 				n = n.children[len(n.children)-1]
@@ -510,11 +550,16 @@ walk: // Outer loop for walking the tree
 						i := len(*value.params)
 						*value.params = (*value.params)[:i+1]
 						val := path[:end]
+						// 开启了 URL 解码，就尝试把参数值解码
+						// 例如 %E4%BD%A0%E5%A5%BD 会被解成真实字符
 						if unescape {
 							if v, err := url.QueryUnescape(val); err == nil {
 								val = v
 							}
 						}
+						// 把参数写入切片。
+						// n.path 是 ":name"，n.path[1:] 去掉冒号后得到 "name"。
+						// 最终保存成类似 Param{Key: "name", Value: "alice"}。
 						(*value.params)[i] = Param{
 							Key:   n.path[1:],
 							Value: val,
@@ -522,7 +567,9 @@ walk: // Outer loop for walking the tree
 					}
 
 					// we need to go deeper!
+					// 例如alice/profile 里，alice 匹配了:name 后面还剩 /profile
 					if end < len(path) {
+						// 如果当前参数节点下面还有子节点
 						if len(n.children) > 0 {
 							path = path[end:]
 							n = n.children[0]
@@ -530,10 +577,14 @@ walk: // Outer loop for walking the tree
 						}
 
 						// ... but we can't
+						// 顺便判断是不是“只差一个尾斜杠”的情况
+						// len(path) == end+1 通常对应参数后面只多了一个 /
+						// 注册了 /user/:id，请求 /user/alice/。参数 :id 匹配到 alice（end 指向 alice 结尾），剩余的 path 就是 /，
+						// 即 len(path) == end+1。说明只多了一个尾斜杠 → 建议去掉
 						value.tsr = len(path) == end+1
 						return value
 					}
-
+					// else => end == len(path)，说明参数节点已经匹配了剩余的 path
 					if value.handlers = n.handlers; value.handlers != nil {
 						value.fullPath = n.fullPath
 						return value
@@ -561,7 +612,7 @@ walk: // Outer loop for walking the tree
 						}
 						// Expand slice within preallocated capacity
 						i := len(*value.params)
-						*value.params = (*value.params)[:i+1]
+						*value.params = (*value.params)[:i+1] // 切片的len++
 						val := path
 						if unescape {
 							if v, err := url.QueryUnescape(path); err == nil {
@@ -569,7 +620,7 @@ walk: // Outer loop for walking the tree
 							}
 						}
 						(*value.params)[i] = Param{
-							Key:   n.path[2:],
+							Key:   n.path[2:], //n.path[2:] 会去掉前面的 /*，得到参数名
 							Value: val,
 						}
 					}
@@ -583,10 +634,15 @@ walk: // Outer loop for walking the tree
 				}
 			}
 		}
-
+		// 说明请求路径刚好走到当前节点
 		if path == prefix {
 			// If the current path does not equal '/' and the node does not have a registered handle and the most recently matched node has a child node
 			// the current node needs to roll back to last valid skippedNode
+			// 不是最终正确分支，应该尝试回退到之前保存的 wildcard 备选路
+			// 注册/user/news
+			// 注册/user/new/profile
+			// 注册/user/:id
+			// 请求 GET /user/new
 			if n.handlers == nil && path != "/" {
 				for length := len(*skippedNodes); length > 0; length-- {
 					skippedNode := (*skippedNodes)[length-1]
@@ -605,6 +661,7 @@ walk: // Outer loop for walking the tree
 			}
 			// We should have reached the node containing the handle.
 			// Check if this node has a handle registered.
+			// 如果有注册的handlers 则返回
 			if value.handlers = n.handlers; value.handlers != nil {
 				value.fullPath = n.fullPath
 				return value
@@ -644,6 +701,10 @@ walk: // Outer loop for walking the tree
 				path == prefix[:len(prefix)-1] && n.handlers != nil)
 
 		// roll back to last valid skippedNode
+
+		// 已注册 /users/new/profile
+		// 已注册 /users/:id/profile
+		// 请求 /users/news/profile
 		if !value.tsr && path != "/" {
 			for length := len(*skippedNodes); length > 0; length-- {
 				skippedNode := (*skippedNodes)[length-1]

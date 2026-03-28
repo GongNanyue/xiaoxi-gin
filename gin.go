@@ -101,6 +101,18 @@ type Engine struct {
 	// For example if /foo/ is requested but a route only exists for /foo, the
 	// client is redirected to /foo with http status code 301 for GET requests
 	// and 307 for all other request methods.
+	//
+	//
+	//作用： 当请求的路径匹配不到路由，但加上或去掉末尾斜杠 / 后能匹配到时，自动重定向到正确的路径。
+	//
+	//举例：
+	//
+	//你只注册了 GET /foo，客户端请求 /foo/ → 自动 301 重定向到 /foo
+	//你只注册了 GET /foo/，客户端请求 /foo → 自动 301 重定向到 /foo/
+	//重定向状态码：
+	//
+	//GET 请求 → 301 (Moved Permanently)
+	//其他方法 (POST/PUT 等) → 307 (Temporary Redirect，保持原方法不变)
 	RedirectTrailingSlash bool
 
 	// RedirectFixedPath if enabled, the router tries to fix the current request path, if no
@@ -182,7 +194,7 @@ type Engine struct {
 	noMethod         HandlersChain
 	pool             sync.Pool
 	trees            methodTrees
-	maxParams        uint16
+	maxParams        uint16 // 路径参数最多的数量 /user/:id/post/:postID 有两个路径参数
 	maxSections      uint16
 	trustedProxies   []string
 	trustedCIDRs     []*net.IPNet
@@ -225,7 +237,7 @@ func New(opts ...OptionFunc) *Engine {
 		trustedProxies:         []string{"0.0.0.0/0", "::/0"},
 		trustedCIDRs:           defaultTrustedCIDRs,
 	}
-	engine.engine = engine
+	engine.engine = engine // engine.GroupRouter.engine = engine
 	engine.pool.New = func() any {
 		return engine.allocateContext(engine.maxParams)
 	}
@@ -250,6 +262,7 @@ func (engine *Engine) Handler() http.Handler {
 }
 
 func (engine *Engine) allocateContext(maxParams uint16) *Context {
+	// 储存路径参数kv的数组预先分配maxParams个
 	v := make(Params, 0, maxParams)
 	skippedNodes := make([]skippedNode, 0, engine.maxSections)
 	return &Context{engine: engine, params: &v, skippedNodes: &skippedNodes}
@@ -713,6 +726,7 @@ func (engine *Engine) handleHTTPRequest(c *Context) {
 		root := t[i].root
 		// Find route in tree
 		value := root.getValue(rPath, c.params, c.skippedNodes, unescape)
+		// 放入Params 路径参数
 		if value.params != nil {
 			c.Params = *value.params
 		}

@@ -22,15 +22,19 @@ func (formBinding) Name() string {
 }
 
 func (formBinding) Bind(req *http.Request, obj any) error {
+	// 1. 解析表单（同时解析 URL query 和 body 中的表单数据）并放入req.Form,req.PostForm
 	if err := req.ParseForm(); err != nil {
 		return err
 	}
+	// 2. 解析 multipart form（如果有的话）
 	if err := req.ParseMultipartForm(defaultMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		return err
 	}
+	// 3. 通过反射将 form values 映射到 struct
 	if err := mapForm(obj, req.Form); err != nil {
 		return err
 	}
+	// 4. 验证
 	return validate(obj)
 }
 

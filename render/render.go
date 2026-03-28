@@ -34,9 +34,20 @@ var (
 	_ Render     = (*PDF)(nil)
 )
 
+/*
+这是一种"写一次"保护：渲染器自动设置 Content-Type，但如果你在调用渲染前手动设置了它，渲染器不会覆盖你的设置。
+例如
+```go
+// 你手动设置
+c.Header("Content-Type", "application/json; charset=gbk")
+// 然后调用 JSON 渲染
+c.JSON(200, obj)
+// → writeContentType 检测到已有值 → 跳过 → 最终用的是你设置的 gbk 编码
+```
+*/
 func writeContentType(w http.ResponseWriter, value []string) {
 	header := w.Header()
 	if val := header["Content-Type"]; len(val) == 0 {
-		header["Content-Type"] = value
+		header["Content-Type"] = value // 已存在则不覆盖
 	}
 }

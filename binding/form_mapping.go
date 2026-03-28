@@ -45,21 +45,22 @@ var emptyField = reflect.StructField{}
 
 func mapFormByTag(ptr any, form map[string][]string, tag string) error {
 	// Check if ptr is a map
-	ptrVal := reflect.ValueOf(ptr)
+	ptrVal := reflect.ValueOf(ptr) // 拿到 ptr 这个参数在运行时的值表示 类型是*User
 	var pointed any
 	if ptrVal.Kind() == reflect.Ptr {
-		ptrVal = ptrVal.Elem()
-		pointed = ptrVal.Interface()
+		ptrVal = ptrVal.Elem()       // Value(User)
+		pointed = ptrVal.Interface() // User
 	}
-	if ptrVal.Kind() == reflect.Map &&
+	// 先判断是不是 map 类型（map[string]string 或 map[string][]string）
+	if ptrVal.Kind() == reflect.Map && // Kind()==struct
 		ptrVal.Type().Key().Kind() == reflect.String {
 		if pointed != nil {
 			ptr = pointed
 		}
-		return setFormMap(ptr, form)
+		return setFormMap(ptr, form) // map 直接拷贝，不走反射遍历
 	}
-
-	return mappingByPtr(ptr, formSource(form), tag)
+	// struct 类型 → 走反射递归
+	return mappingByPtr(ptr, formSource(form), tag) // *User,map[string][]string,form
 }
 
 // setter tries to set value on a walking by fields of a struct
@@ -82,22 +83,23 @@ func mappingByPtr(ptr any, setter setter, tag string) error {
 }
 
 func mapping(value reflect.Value, field reflect.StructField, setter setter, tag string) (bool, error) {
+	// 如果字段的 tag 值为 "-"，表示用户明确要求忽略该字段，直接跳过。
 	if field.Tag.Get(tag) == "-" { // just ignoring this field
 		return false, nil
 	}
 
 	vKind := value.Kind()
-
+	// 处理指针：如果是 nil 指针，先 New 一个，递归进去
 	if vKind == reflect.Ptr {
 		var isNew bool
 		vPtr := value
 		if value.IsNil() {
 			isNew = true
-			vPtr = reflect.New(value.Type().Elem())
+			vPtr = reflect.New(value.Type().Elem()) // 创建新实例
 		}
-		isSet, err := mapping(vPtr.Elem(), field, setter, tag)
+		isSet, err := mapping(vPtr.Elem(), field, setter, tag) // 递归调用赋值解引用后的值
 		if err != nil {
-			return false, err
+			return false, err // 只有真正设了值才把指针赋上去
 		}
 		if isNew && isSet {
 			value.Set(vPtr)
@@ -106,6 +108,9 @@ func mapping(value reflect.Value, field reflect.StructField, setter setter, tag 
 	}
 
 	if vKind != reflect.Struct || !field.Anonymous {
+		// 如果是普通的字段或者不是匿名结构体的结构体字段 尝试直接赋值
+		// 情况1: 不是struct → 直接尝试赋值 // 情况2: 是struct但不是匿名嵌入字段 → 先尝试直接赋值
+		// 如果结构体进来由于没有field信息，这里不会做什么
 		ok, err := tryToSetValue(value, field, setter, tag)
 		if err != nil {
 			return false, err
@@ -114,14 +119,16 @@ func mapping(value reflect.Value, field reflect.StructField, setter setter, tag 
 			return true, nil
 		}
 	}
-
+	// 字段是结构体，拆解字段一一赋值
 	if vKind == reflect.Struct {
 		tValue := value.Type()
 
 		var isSet bool
 		for i := range value.NumField() {
 			sf := tValue.Field(i)
-			if sf.PkgPath != "" && !sf.Anonymous { // unexported
+			if sf.PkgPath != "" && // 非导出字段（小写开头）
+				!sf.Anonymous { // 不是匿名字段
+				// unexported
 				continue
 			}
 			ok, err := mapping(value.Field(i), sf, setter, tag)
@@ -142,27 +149,28 @@ type setOptions struct {
 	parser string
 }
 
+// Tag 格式：form:"参数名,default=默认值,parser=encoding.TextUnmarshaler"
 func tryToSetValue(value reflect.Value, field reflect.StructField, setter setter, tag string) (bool, error) {
 	var tagValue string
 	var setOpt setOptions
 
-	tagValue = field.Tag.Get(tag)
-	tagValue, opts := head(tagValue, ",")
+	tagValue = field.Tag.Get(tag)         // 读取 form:"name,default=john"
+	tagValue, opts := head(tagValue, ",") // 分割：tagValue="name", opts="default=john"
 
 	if tagValue == "" { // default value is FieldName
-		tagValue = field.Name
+		tagValue = field.Name // 没写 tag → 用字段名本身
 	}
 	if tagValue == "" { // when field is "emptyField" variable
 		return false, nil
 	}
-
+	// 解析 options
 	var opt string
 	for len(opts) > 0 {
 		opt, opts = head(opts, ",")
 
 		if k, v := head(opt, "="); k == "default" {
 			setOpt.isDefaultExists = true
-			setOpt.defaultValue = v
+			setOpt.defaultValue = v // 记录默认值
 
 			// convert semicolon-separated default values to csv-separated values for processing in setByForm
 			if field.Type.Kind() == reflect.Slice || field.Type.Kind() == reflect.Array {
@@ -172,7 +180,7 @@ func tryToSetValue(value reflect.Value, field reflect.StructField, setter setter
 				}
 			}
 		} else if k, v = head(opt, "="); k == "parser" {
-			setOpt.parser = v
+			setOpt.parser = v // 记录自定义 parser
 		}
 	}
 
@@ -243,9 +251,9 @@ func trySplit(vs []string, field reflect.StructField) (newVs []string, err error
 }
 
 func setByForm(value reflect.Value, field reflect.StructField, form map[string][]string, tagValue string, opt setOptions) (isSet bool, err error) {
-	vs, ok := form[tagValue]
+	vs, ok := form[tagValue] // 从 map 中取值
 	if !ok && !opt.isDefaultExists {
-		return false, nil
+		return false, nil // 没值也没默认值 → 跳过
 	}
 
 	switch value.Kind() {
@@ -303,14 +311,14 @@ func setByForm(value reflect.Value, field reflect.StructField, form map[string][
 		}
 
 		return true, setArray(vs, value, field, opt)
-	default:
+	default: // 标量值
 		var val string
 		if !ok || len(vs) == 0 || (len(vs) > 0 && vs[0] == "") {
-			val = opt.defaultValue
+			val = opt.defaultValue // 用默认值
 		} else if len(vs) > 0 {
 			val = vs[0]
 		}
-
+		// 优先级：parser > BindUnmarshaler > setWithProperType
 		if ok, err = trySetUsingParser(val, value, opt.parser); ok {
 			return ok, err
 		} else if ok, err = trySetCustom(val, value); ok {
@@ -335,7 +343,7 @@ func setWithProperType(val string, value reflect.Value, field reflect.StructFiel
 
 	switch value.Kind() {
 	case reflect.Int:
-		return setIntField(val, 0, value)
+		return setIntField(val, 0, value) // strconv.ParseInt 来转换
 	case reflect.Int8:
 		return setIntField(val, 8, value)
 	case reflect.Int16:
@@ -344,7 +352,7 @@ func setWithProperType(val string, value reflect.Value, field reflect.StructFiel
 		return setIntField(val, 32, value)
 	case reflect.Int64:
 		switch value.Interface().(type) {
-		case time.Duration:
+		case time.Duration: // time.ParseDuration
 			return setTimeDuration(val, value)
 		}
 		return setIntField(val, 64, value)
@@ -365,17 +373,17 @@ func setWithProperType(val string, value reflect.Value, field reflect.StructFiel
 	case reflect.Float64:
 		return setFloatField(val, 64, value)
 	case reflect.String:
-		value.SetString(val)
+		value.SetString(val) // 直接设置
 	case reflect.Struct:
 		switch value.Interface().(type) {
 		case time.Time:
-			return setTimeField(val, field, value)
+			return setTimeField(val, field, value) // 特殊处理时间
 		case multipart.FileHeader:
 			return nil
 		}
-		return json.API.Unmarshal(bytesconv.StringToBytes(val), value.Addr().Interface())
+		return json.API.Unmarshal(bytesconv.StringToBytes(val), value.Addr().Interface()) // 兜底用 JSON
 	case reflect.Map:
-		return json.API.Unmarshal(bytesconv.StringToBytes(val), value.Addr().Interface())
+		return json.API.Unmarshal(bytesconv.StringToBytes(val), value.Addr().Interface()) // JSON 反序列化
 	case reflect.Ptr:
 		if !value.Elem().IsValid() {
 			value.Set(reflect.New(value.Type().Elem()))

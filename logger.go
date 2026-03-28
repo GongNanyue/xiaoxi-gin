@@ -274,6 +274,7 @@ func LoggerWithConfig(conf LoggerConfig) HandlerFunc {
 
 	return func(c *Context) {
 		// Start timer
+		// 计算起始日期
 		start := time.Now()
 		path := c.Request.URL.Path
 		raw := c.Request.URL.RawQuery
@@ -293,6 +294,7 @@ func LoggerWithConfig(conf LoggerConfig) HandlerFunc {
 		}
 
 		// Stop timer
+		// 计算耗时
 		param.TimeStamp = time.Now()
 		param.Latency = param.TimeStamp.Sub(start)
 

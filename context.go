@@ -76,6 +76,7 @@ type Context struct {
 	mu sync.RWMutex
 
 	// Keys is a key/value pair exclusively for the context of each request.
+	// 存放信息 比如登陆状态 当前用户 数据库事务对象 等等上下文
 	Keys map[any]any
 
 	// Errors is a list of errors attached to all the handlers/middlewares who used this context.
@@ -108,7 +109,7 @@ func (c *Context) reset() {
 
 	c.fullPath = ""
 	c.Keys = nil
-	c.Errors = c.Errors[:0]
+	c.Errors = c.Errors[:0] // 使用切片截断而非 `nil` 赋值，**保留底层数组容量**
 	c.Accepted = nil
 	c.queryCache = nil
 	c.formCache = nil
@@ -204,6 +205,7 @@ func (c *Context) IsAborted() bool {
 // Let's say you have an authorization middleware that validates that the current request is authorized.
 // If the authorization fails (ex: the password does not match), call Abort to ensure the remaining handlers
 // for this request are not called.
+// 使用about将会终止调用剩下来下来的handler
 func (c *Context) Abort() {
 	c.index = abortIndex
 }
@@ -234,6 +236,7 @@ func (c *Context) AbortWithStatusJSON(code int, jsonObj any) {
 
 // AbortWithError calls `AbortWithStatus()` and `Error()` internally.
 // This method stops the chain, writes the status code and pushes the specified error to `c.Errors`.
+// `AbortWithError` 调用了 `AbortWithStatus`，**立即写入了响应头**（HTTP 状态码）。但错误信息本身并未写入响应体，你仍需要在外层中间件中自行处理 `c.Errors`
 // See Context.Error() for more details.
 func (c *Context) AbortWithError(code int, err error) *Error {
 	c.AbortWithStatus(code)
@@ -249,22 +252,27 @@ func (c *Context) AbortWithError(code int, err error) *Error {
 // A middleware can be used to collect all the errors and push them to a database together,
 // print a log, or append it in the HTTP response.
 // Error will panic if err is nil.
+// Error 将错误附加到当前上下文。
+// 该错误会被添加到错误列表中。
+// 在处理请求过程中，每当发生错误时调用 Error 是一个好习惯。
+// 可以使用中间件来收集所有错误，并将它们一起写入数据库、打印日志，或追加到 HTTP 响应中。
+// 如果传入的 err 为 nil，Error 会触发 panic。
 func (c *Context) Error(err error) *Error {
 	if err == nil {
 		panic("err is nil")
 	}
 
 	var parsedError *Error
-	ok := errors.As(err, &parsedError)
-	if !ok {
+	ok := errors.As(err, &parsedError) // 尝试从 err 中提取 *gin.Error
+	if !ok {                           // 普通 error → 包装为 gin.Error，默认类型 ErrorTypePrivate
 		parsedError = &Error{
 			Err:  err,
 			Type: ErrorTypePrivate,
 		}
 	}
 
-	c.Errors = append(c.Errors, parsedError)
-	return parsedError
+	c.Errors = append(c.Errors, parsedError) // 追加到上下文错误列表
+	return parsedError                       // 返回 *Error，支持链式调用
 }
 
 /************************************/
@@ -1150,15 +1158,15 @@ func (c *Context) Cookie(name string) (string, error) {
 
 // Render writes the response headers and calls render.Render to render data.
 func (c *Context) Render(code int, r render.Render) {
-	c.Status(code)
+	c.Status(code) // 设置状态码
 
-	if !bodyAllowedForStatus(code) {
+	if !bodyAllowedForStatus(code) { // 如果这个状态码不允许响应体，比如 204、304，只写 header，不写 body
 		r.WriteContentType(c.Writer)
 		c.Writer.WriteHeaderNow()
 		return
 	}
 
-	if err := r.Render(c.Writer); err != nil {
+	if err := r.Render(c.Writer); err != nil { // 否则调用具体 renderer 的 Render(w) 真正输出内容
 		// Pushing error to c.Errors
 		_ = c.Error(err)
 		c.Abort()
@@ -1169,7 +1177,7 @@ func (c *Context) Render(code int, r render.Render) {
 // It also updates the HTTP code and sets the Content-Type as "text/html".
 // See http://golang.org/doc/articles/wiki/
 func (c *Context) HTML(code int, name string, obj any) {
-	instance := c.engine.HTMLRender.Instance(name, obj)
+	instance := c.engine.HTMLRender.Instance(name, obj) // 有两套 HTML renderer
 	c.Render(code, instance)
 }
 

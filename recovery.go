@@ -53,7 +53,7 @@ func RecoveryWithWriter(out io.Writer, recovery ...RecoveryFunc) HandlerFunc {
 func CustomRecoveryWithWriter(out io.Writer, handle RecoveryFunc) HandlerFunc {
 	var logger *log.Logger
 	if out != nil {
-		logger = log.New(out, "\n\n\x1b[31m", log.LstdFlags)
+		logger = log.New(out, "\n\n\x1b[31m", log.LstdFlags) // 打印时带红色 ANSI 颜色前缀
 	}
 	return func(c *Context) {
 		defer func() {
@@ -63,19 +63,19 @@ func CustomRecoveryWithWriter(out io.Writer, handle RecoveryFunc) HandlerFunc {
 				var isBrokenPipe bool
 				err, ok := rec.(error)
 				if ok {
-					isBrokenPipe = errors.Is(err, syscall.EPIPE) ||
-						errors.Is(err, syscall.ECONNRESET) ||
-						errors.Is(err, http.ErrAbortHandler)
+					isBrokenPipe = errors.Is(err, syscall.EPIPE) || // 写入已关闭的管道
+						errors.Is(err, syscall.ECONNRESET) || //  连接被对端重置
+						errors.Is(err, http.ErrAbortHandler) // 主动中止
 				}
 				if logger != nil {
 					if isBrokenPipe {
-						logger.Printf("%s\n%s%s", rec, secureRequestDump(c.Request), reset)
+						logger.Printf("%s\n%s%s", rec, secureRequestDump(c.Request), reset) //连接断开	panic 值 + 请求信息（脱敏）
 					} else if IsDebugging() {
 						logger.Printf("[Recovery] %s panic recovered:\n%s\n%s\n%s%s",
-							timeFormat(time.Now()), secureRequestDump(c.Request), rec, stack(stackSkip), reset)
+							timeFormat(time.Now()), secureRequestDump(c.Request), rec, stack(stackSkip), reset) // 调试模式	时间 + 请求信息 + panic 值 + 完整堆栈
 					} else {
 						logger.Printf("[Recovery] %s panic recovered:\n%s\n%s%s",
-							timeFormat(time.Now()), rec, stack(stackSkip), reset)
+							timeFormat(time.Now()), rec, stack(stackSkip), reset) // 生产模式	时间 + panic 值 + 堆栈（不含请求信息
 					}
 				}
 				if isBrokenPipe {
