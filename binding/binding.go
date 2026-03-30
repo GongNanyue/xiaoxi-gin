@@ -93,16 +93,18 @@ var (
 
 // Default returns the appropriate Binding instance based on the HTTP method
 // and the content type.
+//
+//	会根据 Content-Type 自动选择方法
 func Default(method, contentType string) Binding {
 	if method == http.MethodGet {
-		return Form
+		return Form // GET 请求 → 表单绑定（从 URL 解析）
 	}
 
 	switch contentType {
 	case MIMEJSON:
-		return JSON
+		return JSON // application/json → JSON 绑定
 	case MIMEXML, MIMEXML2:
-		return XML
+		return XML // application/xml → XML 绑定
 	case MIMEPROTOBUF:
 		return ProtoBuf
 	case MIMEMSGPACK, MIMEMSGPACK2:
@@ -112,11 +114,11 @@ func Default(method, contentType string) Binding {
 	case MIMETOML:
 		return TOML
 	case MIMEMultipartPOSTForm:
-		return FormMultipart
+		return FormMultipart // multipart/form-data → 多部分表单
 	case MIMEBSON:
 		return BSON
 	default: // case MIMEPOSTForm:  // application/x-www-form-urlencoded
-		return Form
+		return Form // 默认 → 表单绑定
 	}
 }
 

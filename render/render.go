@@ -9,9 +9,9 @@ import "net/http"
 // Render interface is to be implemented by JSON, XML, HTML, YAML and so on.
 type Render interface {
 	// Render writes data with custom ContentType.
-	Render(http.ResponseWriter) error
+	Render(http.ResponseWriter) error // 写入响应体
 	// WriteContentType writes custom ContentType.
-	WriteContentType(w http.ResponseWriter)
+	WriteContentType(w http.ResponseWriter) // 写入 Content-Type 头
 }
 
 var (

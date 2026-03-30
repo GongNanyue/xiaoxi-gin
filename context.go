@@ -264,7 +264,7 @@ func (c *Context) Error(err error) *Error {
 
 	var parsedError *Error
 	ok := errors.As(err, &parsedError) // 尝试从 err 中提取 *gin.Error
-	if !ok {                           // 普通 error → 包装为 gin.Error，默认类型 ErrorTypePrivate
+	if !ok {                           // ok == false 表明是普通 error → 包装为 gin.Error，默认类型 ErrorTypePrivate
 		parsedError = &Error{
 			Err:  err,
 			Type: ErrorTypePrivate,
@@ -762,6 +762,7 @@ func (c *Context) SaveUploadedFile(file *multipart.FileHeader, dst string, perm 
 // It parses the request's body based on the Content-Type (e.g., JSON or XML).
 // It decodes the payload into the struct specified as a pointer.
 // It writes a 400 error and sets Content-Type header "text/plain" in the response if input is not valid.
+// Bind: 绑定失败会自动返回 400 并终止请求
 func (c *Context) Bind(obj any) error {
 	b := binding.Default(c.Request.Method, c.ContentType())
 	return c.MustBindWith(obj, b)
@@ -824,7 +825,7 @@ func (c *Context) MustBindWith(obj any, b binding.Binding) error {
 		// https://github.com/goccy/go-json/issues/485
 		// https://github.com/bytedance/sonic/issues/800
 		switch {
-		case errors.As(err, &maxBytesErr):
+		case errors.As(err, &maxBytesErr): // 会在失败时自动 Abort
 			c.AbortWithError(http.StatusRequestEntityTooLarge, err).SetType(ErrorTypeBind) //nolint: errcheck
 		default:
 			c.AbortWithError(http.StatusBadRequest, err).SetType(ErrorTypeBind) //nolint: errcheck
@@ -843,6 +844,7 @@ func (c *Context) MustBindWith(obj any, b binding.Binding) error {
 // It parses the request's body based on the Content-Type (e.g., JSON or XML).
 // It decodes the payload into the struct specified as a pointer.
 // Like c.Bind() but this method does not set the response status code to 400 or abort if input is not valid.
+// ShouldBind: 绑定失败只返回错误，自行决定怎么处理
 func (c *Context) ShouldBind(obj any) error {
 	b := binding.Default(c.Request.Method, c.ContentType())
 	return c.ShouldBindWith(obj, b)

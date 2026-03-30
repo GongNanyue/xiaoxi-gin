@@ -50,6 +50,17 @@ func RecoveryWithWriter(out io.Writer, recovery ...RecoveryFunc) HandlerFunc {
 }
 
 // CustomRecoveryWithWriter returns a middleware for a given writer that recovers from any panics and calls the provided handle func to handle it.
+/*
+Recovery 中间件
+├── defer func() { recover() }   ← 设置"安全气囊"
+├── c.Next()                      ← 执行后续 handler
+│   └── 如果 handler panic了...
+│       └── defer 被触发!
+│           ├── 捕获 panic 信息
+│           ├── 打印堆栈（带颜色的红色警告）
+│           └── 返回 500 状态码
+└── 如果没有 panic，正常返回
+*/
 func CustomRecoveryWithWriter(out io.Writer, handle RecoveryFunc) HandlerFunc {
 	var logger *log.Logger
 	if out != nil {
@@ -60,13 +71,14 @@ func CustomRecoveryWithWriter(out io.Writer, handle RecoveryFunc) HandlerFunc {
 			if rec := recover(); rec != nil {
 				// Check for a broken connection, as it is not really a
 				// condition that warrants a panic stack trace.
+				// 检查是否是连接断开
 				var isBrokenPipe bool
 				err, ok := rec.(error)
 				if ok {
 					isBrokenPipe = errors.Is(err, syscall.EPIPE) || // 写入已关闭的管道
 						errors.Is(err, syscall.ECONNRESET) || //  连接被对端重置
 						errors.Is(err, http.ErrAbortHandler) // 主动中止
-				}
+				} //打印错误日志和堆栈
 				if logger != nil {
 					if isBrokenPipe {
 						logger.Printf("%s\n%s%s", rec, secureRequestDump(c.Request), reset) //连接断开	panic 值 + 请求信息（脱敏）
@@ -80,14 +92,14 @@ func CustomRecoveryWithWriter(out io.Writer, handle RecoveryFunc) HandlerFunc {
 				}
 				if isBrokenPipe {
 					// If the connection is dead, we can't write a status to it.
-					c.Error(err) //nolint: errcheck
+					c.Error(err) //nolint: errcheck  // 连接断了，只记录错误
 					c.Abort()
 				} else {
-					handle(c, rec)
+					handle(c, rec) // 默认返回 500
 				}
 			}
 		}()
-		c.Next()
+		c.Next() // 如果 c.Next() 中的 handler 发生 panic， 上面的 defer recover 就会捕获它
 	}
 }
 

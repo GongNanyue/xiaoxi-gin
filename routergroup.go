@@ -71,9 +71,9 @@ func (group *RouterGroup) Use(middleware ...HandlerFunc) IRoutes {
 // For example, all the routes that use a common middleware for authorization could be grouped.
 func (group *RouterGroup) Group(relativePath string, handlers ...HandlerFunc) *RouterGroup {
 	return &RouterGroup{
-		Handlers: group.combineHandlers(handlers),
-		basePath: group.calculateAbsolutePath(relativePath),
-		engine:   group.engine,
+		Handlers: group.combineHandlers(handlers),           // 继承父组的中间件
+		basePath: group.calculateAbsolutePath(relativePath), // 合并路径
+		engine:   group.engine,                              // 共享同一个 Engine
 	}
 }
 
@@ -84,9 +84,9 @@ func (group *RouterGroup) BasePath() string {
 }
 
 func (group *RouterGroup) handle(httpMethod, relativePath string, handlers HandlersChain) IRoutes {
-	absolutePath := group.calculateAbsolutePath(relativePath)
-	handlers = group.combineHandlers(handlers)
-	group.engine.addRoute(httpMethod, absolutePath, handlers)
+	absolutePath := group.calculateAbsolutePath(relativePath) // 拼接完整路径 group路径+相对路径
+	handlers = group.combineHandlers(handlers)                // 合并中间件链 group中间件+当前中间件
+	group.engine.addRoute(httpMethod, absolutePath, handlers) // 加入路由树
 	return group.returnObj()
 }
 

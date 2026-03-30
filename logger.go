@@ -22,7 +22,7 @@ const (
 	forceColor
 )
 
-const (
+const ( // ASCII/ANSI 颜色转义序列
 	green   = "\033[97;42m"
 	white   = "\033[90;47m"
 	yellow  = "\033[90;43m"
@@ -165,7 +165,7 @@ func (p *LogFormatterParams) IsOutputColor() bool {
 
 // defaultLogFormatter is the default log format function Logger middleware uses.
 var defaultLogFormatter = func(param LogFormatterParams) string {
-	var statusColor, methodColor, resetColor, latencyColor string
+	var statusColor, methodColor, resetColor, latencyColor string // 根据严重不同设置不同颜色
 	if param.IsOutputColor() {
 		statusColor = param.StatusCodeColor()
 		methodColor = param.MethodColor()
@@ -181,7 +181,7 @@ var defaultLogFormatter = func(param LogFormatterParams) string {
 	case param.Latency > time.Millisecond:
 		param.Latency = param.Latency.Truncate(time.Microsecond * 10)
 	}
-
+	// [GIN] 2024/01/15 - 14:32:05 | 200 |     1.234ms |    192.168.1.1 | GET    "/api/users"
 	return fmt.Sprintf("[GIN] %v |%s %3d %s|%s %8v %s| %15s |%s %-7s %s %#v\n%s",
 		param.TimeStamp.Format("2006/01/02 - 15:04:05"),
 		statusColor, param.StatusCode, resetColor,
@@ -275,12 +275,12 @@ func LoggerWithConfig(conf LoggerConfig) HandlerFunc {
 	return func(c *Context) {
 		// Start timer
 		// 计算起始日期
-		start := time.Now()
-		path := c.Request.URL.Path
+		start := time.Now()        // 记录开始时间
+		path := c.Request.URL.Path // 记录请求路径
 		raw := c.Request.URL.RawQuery
 
 		// Process request
-		c.Next()
+		c.Next() // 执行后续的中间件和 handler
 
 		// Log only when it is not being skipped
 		if _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) {
@@ -296,14 +296,14 @@ func LoggerWithConfig(conf LoggerConfig) HandlerFunc {
 		// Stop timer
 		// 计算耗时
 		param.TimeStamp = time.Now()
-		param.Latency = param.TimeStamp.Sub(start)
+		param.Latency = param.TimeStamp.Sub(start) // 计算耗时!
 
 		param.ClientIP = c.ClientIP()
 		param.Method = c.Request.Method
-		param.StatusCode = c.Writer.Status()
+		param.StatusCode = c.Writer.Status() // 拿到状态码
 		param.ErrorMessage = c.Errors.ByType(ErrorTypePrivate).String()
 
-		param.BodySize = c.Writer.Size()
+		param.BodySize = c.Writer.Size() // 拿到响应大小
 
 		if raw != "" && !conf.SkipQueryString {
 			path = path + "?" + raw

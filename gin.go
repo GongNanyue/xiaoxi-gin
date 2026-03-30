@@ -381,13 +381,13 @@ func (engine *Engine) addRoute(method, path string, handlers HandlersChain) {
 
 	debugPrintRoute(method, path, handlers)
 
-	root := engine.trees.get(method)
+	root := engine.trees.get(method) // 获取对应的路由树
 	if root == nil {
 		root = new(node)
 		root.fullPath = "/"
 		engine.trees = append(engine.trees, methodTree{method: method, root: root})
 	}
-	root.addRoute(path, handlers)
+	root.addRoute(path, handlers) // 加入路由
 
 	if paramsCount := countParams(path); paramsCount > engine.maxParams {
 		engine.maxParams = paramsCount
@@ -672,19 +672,41 @@ func (engine *Engine) RunListener(listener net.Listener) (err error) {
 }
 
 // ServeHTTP conforms to the http.Handler interface.
+/*
+调用 engine.ServeHTTP(w, req)
+   │
+   ├── 4. pool.Get() 获取复用的 Context
+   ├── 5. context.reset() 清理上次的残留数据
+   ├── 6. handleHTTPRequest()
+   │      ├── 7. 遍历 trees 找到对应 HTTP 方法的树
+   │      ├── 8. tree.getValue() 在前缀树中匹配路径
+   │      ├── 9. 提取路径参数 (Params)
+   │      └── 10. c.Next() 开始执行中间件链
+   │             │
+   │             ├── 11. Logger: 记录开始时间
+   │             ├── 12. Recovery: 设置 defer recover
+   │             ├── 13. 你的 Handler:
+   │             │      ├── c.ShouldBindJSON() 解析请求体
+   │             │      ├── 执行业务逻辑
+   │             │      └── c.JSON(200, result) 写入响应
+   │             ├── 14. Recovery: defer 检查是否 panic
+   │             └── 15. Logger: 计算耗时，打印日志
+   │
+   └── 16. pool.Put(c) 把 Context 放回池子
+*/
 func (engine *Engine) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	engine.routeTreesUpdated.Do(func() {
 		engine.updateRouteTrees()
 	})
 
-	c := engine.pool.Get().(*Context)
-	c.writermem.reset(w)
+	c := engine.pool.Get().(*Context) // 从对象池取出一个 Context（复用，不是每次 new）
+	c.writermem.reset(w)              // 重置 Context，绑定这次请求的 Writer 和 Request
 	c.Request = req
 	c.reset()
 
-	engine.handleHTTPRequest(c)
+	engine.handleHTTPRequest(c) // 处理请求
 
-	engine.pool.Put(c)
+	engine.pool.Put(c) //把 Context 放回
 }
 
 // HandleContext re-enters a context that has been rewritten.
@@ -700,6 +722,26 @@ func (engine *Engine) HandleContext(c *Context) {
 	c.handlers = oldHandlers
 }
 
+/*
+请求: GET /users/42
+
+	    │
+	    v
+	遍历 engine.trees ──→ 找到 GET 的树
+	    │
+	    v
+	tree.getValue("/users/42")
+	    │
+	    ├── 找到了 handlers?
+	    │   ├── 是 → c.Next() 执行中间件链 → 返回响应
+	    │   └── 否 ──→ 需要重定向?
+	    │              ├── 是 → 301/307 重定向
+	    │              └── 否 ──→ 405 Method Not Allowed?
+	    │                         ├── 是 → 返回 405
+	    │                         └── 否 → 返回 404
+	    v
+	请求处理完毕
+*/
 func (engine *Engine) handleHTTPRequest(c *Context) {
 	httpMethod := c.Request.Method
 	rPath := c.Request.URL.Path
@@ -718,28 +760,29 @@ func (engine *Engine) handleHTTPRequest(c *Context) {
 	}
 
 	// Find root of the tree for the given HTTP method
+	//  在路由树中查找
 	t := engine.trees
 	for i, tl := 0, len(t); i < tl; i++ {
 		if t[i].method != httpMethod {
-			continue
+			continue // 跳过不匹配的 HTTP 方法
 		}
 		root := t[i].root
-		// Find route in tree
+		// Find route in tree   // 在树中查找路由
 		value := root.getValue(rPath, c.params, c.skippedNodes, unescape)
 		// 放入Params 路径参数
 		if value.params != nil {
 			c.Params = *value.params
 		}
 		if value.handlers != nil {
-			c.handlers = value.handlers
-			c.fullPath = value.fullPath
-			c.Next()
-			c.writermem.WriteHeaderNow()
+			c.handlers = value.handlers  //  [Logger, Recovery, yourHandler]
+			c.fullPath = value.fullPath  // "/users/:id"
+			c.Next()                     //  开始执行中间件链
+			c.writermem.WriteHeaderNow() // 确保响应头已写入
 			return
 		}
 		if httpMethod != http.MethodConnect && rPath != "/" {
-			if value.tsr && engine.RedirectTrailingSlash {
-				redirectTrailingSlash(c)
+			if value.tsr && engine.RedirectTrailingSlash { // 尝试重定向
+				redirectTrailingSlash(c) // /users/ → /users
 				return
 			}
 			if engine.RedirectFixedPath && redirectFixedPath(c, root, engine.RedirectFixedPath) {
@@ -757,18 +800,19 @@ func (engine *Engine) handleHTTPRequest(c *Context) {
 			if tree.method == httpMethod {
 				continue
 			}
+			// 去其他 HTTP 方法的路由树中查找这个路径
 			if value := tree.root.getValue(rPath, nil, c.skippedNodes, unescape); value.handlers != nil {
-				allowed = append(allowed, tree.method)
+				allowed = append(allowed, tree.method) // 如果找到了处理函数，把该 method 加入 allowed 列表
 			}
 		}
 		if len(allowed) > 0 {
-			c.handlers = engine.allNoMethod
-			c.writermem.Header().Set("Allow", strings.Join(allowed, ", "))
-			serveError(c, http.StatusMethodNotAllowed, default405Body)
+			c.handlers = engine.allNoMethod                                // 如果有 当前请求的处理链替换为专门处理 405 的处理器
+			c.writermem.Header().Set("Allow", strings.Join(allowed, ", ")) // 包含一个 Allow 字段，告诉客户端这个路径到底支持哪些方法
+			serveError(c, http.StatusMethodNotAllowed, default405Body)     // 向客户端返回 405 StatusMethodNotAllowed 状态码和默认的提示 body
 			return
 		}
 	}
-
+	// 没找到 404
 	c.handlers = engine.allNoRoute
 	serveError(c, http.StatusNotFound, default404Body)
 }
